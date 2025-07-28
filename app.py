@@ -4,6 +4,8 @@ import pandas as pd
 import io
 import re
 from collections import namedtuple
+from sample import extract_pdf_links_from_url
+import requests
 
 ProgramLine = namedtuple('ProgramLine', [
     'SNo', 'CollegeName', 'CollegeCode', 'ProgramName', 'SanctionedIntake', 'TotalStudents'
@@ -115,6 +117,7 @@ def extract_program_data(pdf_file):
 st.title("📊 NIRF PDF Extractor (Multiple PDFs Supported)")
 
 uploaded_files = st.file_uploader("Upload NIRF PDFs", type=["pdf"], accept_multiple_files=True)
+url_input = st.text_input("🔗 Enter NIRF Website URL:")
 
 if uploaded_files:
     combined_df = pd.DataFrame()
@@ -138,6 +141,38 @@ if uploaded_files:
         file_name="nirf_combined_program_data.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     )
+elif url_input:
+    try:
+        pdf_links = extract_pdf_links_from_url(url_input)
+        combined_df = pd.DataFrame()
+
+        for pdf_link in pdf_links:
+            response = requests.get(pdf_link)
+            if response.status_code == 200:
+                pdf_file = io.BytesIO(response.content)
+                df = extract_program_data(pdf_file)
+                combined_df = pd.concat([combined_df, df], ignore_index=True)
+
+        st.subheader("Extracted Program-wise Data from URL")
+        st.dataframe(combined_df)
+ 
+
+    # Export combined data to Excel
+        output = io.BytesIO()
+        with pd.ExcelWriter(output, engine='openpyxl') as writer:
+            combined_df.to_excel(writer, index=False, sheet_name="Combined Program Data")
+            processed_data = output.getvalue()
+
+        st.download_button(
+        label="📥 Download Combined Excel",
+        data=processed_data,
+        file_name="nirf_combined_program_data.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+    except (requests.exceptions.RequestException, ValueError) as e:
+        st.error(f"Error: {e}")
+
+
 
 
 
