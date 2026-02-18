@@ -5,9 +5,8 @@ import re
 from collections import namedtuple
 
 # --- Import your page/tab functions ---
-# Make sure you have these files in the same directory
 from homepage import homepage
-from college_specific_tab import college_specific_tab # New import
+from college_specific_tab import college_specific_tab
 from expenditure_tab import expenditure_tab, extract_expenditure_data
 from student_ratio_tab import student_ratio_tab, extract_student_ratio_data
 from student_location_tab import student_location_tab, extract_student_location_data
@@ -18,11 +17,10 @@ from median_salary_tab import median_salary_tab, extract_median_salary_data
 from phd_data_tab import phd_data_tab, extract_phd_graduated_data
 from placement_data_tab import placement_data_tab, extract_placement_data
 
-# It's a best practice to have st.set_page_config as the first Streamlit command.
+# Best practice: set page config at start
 st.set_page_config(page_title="NIRF PDF Extractor", layout="wide", initial_sidebar_state="expanded")
 
-
-# --- Logic for Program-wise Data (from your original app.py) ---
+# --- Logic for Program-wise Data ---
 ProgramLine = namedtuple('ProgramLine', [
     'SNo', 'CollegeName', 'CollegeCode', 'ProgramName', 'SanctionedIntake', 'TotalStudents'
 ])
@@ -41,14 +39,20 @@ def extract_program_data(pdf_file):
     try:
         with pdfplumber.open(pdf_file) as pdf:
             first_page_text = pdf.pages[0].extract_text()
-            if not first_page_text: first_page_text = ""
+            if not first_page_text:
+                first_page_text = ""
             college_name, college_code = extract_college_info(first_page_text)
+
             for page in pdf.pages:
                 tables = page.extract_tables()
-                if not tables: continue
+                if not tables: 
+                    continue
                 for table in tables:
-                    if not table or not table[0]: continue
+                    if not table or not table[0]: 
+                        continue
                     header = [str(cell).replace('\n', ' ') if cell else '' for cell in table[0]]
+
+                    # Sanctioned Intake
                     if "Academic Year" in header[0] and "2022-23" in header:
                         try:
                             year_col_idx = header.index("2022-23")
@@ -59,8 +63,12 @@ def extract_program_data(pdf_file):
                                         intake_val = row[year_col_idx].strip()
                                         if intake_val and intake_val not in ['-', '']:
                                             sanctioned_intake[program_name] = int(intake_val.replace(',', ''))
-                                    except (ValueError, IndexError): continue
-                        except (ValueError): continue
+                                    except (ValueError, IndexError): 
+                                        continue
+                        except (ValueError): 
+                            continue
+
+                    # Total Students
                     if "Total Students" in header and "No. of Male Students" in header:
                         try:
                             program_col_idx = 0
@@ -70,9 +78,14 @@ def extract_program_data(pdf_file):
                                 if program_name and (program_name.startswith("UG [") or program_name.startswith("PG [")):
                                     try:
                                         total_val = row[total_students_col_idx].strip()
-                                        if total_val: total_students[program_name] = int(total_val.replace(',', ''))
-                                    except (ValueError, IndexError): continue
-                        except (ValueError): continue
+                                        if total_val:
+                                            total_students[program_name] = int(total_val.replace(',', ''))
+                                    except (ValueError, IndexError): 
+                                        continue
+                        except (ValueError): 
+                            continue
+
+            # Combine results
             lines = []
             all_programs = sorted(list(set(sanctioned_intake.keys()) | set(total_students.keys())))
             s_no = 1
@@ -96,19 +109,19 @@ def program_wise_data_tab():
             for pdf in uploaded_files:
                 pdf.seek(0)
                 df = extract_program_data(pdf)
-                if not df.empty: all_dfs.append(df)
+                if not df.empty: 
+                    all_dfs.append(df)
         if all_dfs:
             combined_df = pd.concat(all_dfs, ignore_index=True)
             st.dataframe(combined_df, use_container_width=True)
         else:
             st.warning("Could not extract program-wise data from the uploaded files.")
 
-# --- Main App Navigation ---
-
+# --- Sidebar Navigation ---
 st.sidebar.title("📚 NIRF PDF Tools")
 st.sidebar.markdown("Select a tool from the options below.")
 
-# The master list of all extractor functions for the homepage
+# Master list of extractors
 MASTER_EXTRACTORS_LIST = [
     ("Program-wise Data", extract_program_data),
     ("Placement & Higher Studies", extract_placement_data),
@@ -124,10 +137,13 @@ MASTER_EXTRACTORS_LIST = [
 
 tool_selection = st.sidebar.radio(
     "Go to",
-    ("Home", "College Specific Data", "Program-wise Data", "Placement & Higher Studies", "University Exam Data", "Median Salary Data", "Ph.D. Data", "Student Gender Ratio", "Student Location", "Student Financial Support", "Project Funding", "Expenditure Data")
+    ("Home", "College Specific Data", "Program-wise Data", "Placement & Higher Studies",
+     "University Exam Data", "Median Salary Data", "Ph.D. Data", "Student Gender Ratio",
+     "Student Location", "Student Financial Support", "Project Funding",
+     "Expenditure Data", "📑 Combined Excel Export")
 )
 
-# Based on the selection, call the appropriate function.
+# Routing
 if tool_selection == "Home":
     homepage(MASTER_EXTRACTORS_LIST)
 elif tool_selection == "College Specific Data":
@@ -152,3 +168,79 @@ elif tool_selection == "Project Funding":
     project_funding_tab()
 elif tool_selection == "Expenditure Data":
     expenditure_tab()
+
+# --- New Feature: Combined Excel Export ---
+elif tool_selection == "📑 Combined Excel Export":
+    st.title("📑 Download Combined Excel Report")
+    uploaded_files = st.file_uploader("Upload NIRF PDFs", type=["pdf"], accept_multiple_files=True, key="combined_export")
+
+    if uploaded_files:
+        export_mode = st.radio("Choose Export Mode", ["📄 Multiple Sheets", "📄 Single Sheet"], index=0)
+
+        all_dfs = {}
+        with st.spinner("Extracting all data..."):
+            for pdf in uploaded_files:
+                pdf.seek(0)
+                for sheet_name, extractor in MASTER_EXTRACTORS_LIST:
+                    try:
+                        pdf.seek(0)  # reset pointer before each extraction
+                        df = extractor(pdf)
+                        if not df.empty:
+                            if sheet_name not in all_dfs:
+                                all_dfs[sheet_name] = []
+                            all_dfs[sheet_name].append(df)
+                    except Exception as e:
+                        st.warning(f"Extractor {sheet_name} failed: {e}")
+
+        if all_dfs:
+            # Merge per sheet
+            merged_dfs = {name: pd.concat(dfs, ignore_index=True) for name, dfs in all_dfs.items()}
+
+            st.success("✅ All data extracted successfully!")
+
+            if export_mode == "📄 Multiple Sheets":
+                for sheet, df in merged_dfs.items():
+                    st.write(f"**{sheet}**")
+                    st.dataframe(df, use_container_width=True)
+
+                # Excel export
+                excel_buffer = io.BytesIO()
+                with pd.ExcelWriter(excel_buffer, engine="openpyxl") as writer:
+                    for sheet, df in merged_dfs.items():
+                        df.to_excel(writer, sheet_name=sheet, index=False)
+
+                excel_buffer.seek(0)
+                st.download_button(
+                    label="⬇️ Download Combined Excel Report (Multiple Sheets)",
+                    data=excel_buffer.getvalue(),
+                    file_name="combined_nirf_data_multisheet.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                )
+
+            elif export_mode == "📄 Single Sheet":
+                # Merge all into one sheet keeping order of MASTER_EXTRACTORS_LIST
+                ordered_dfs = []
+                for sheet, _ in MASTER_EXTRACTORS_LIST:
+                    if sheet in merged_dfs:
+                        df = merged_dfs[sheet]
+                        # Add sheet name as prefix to columns (to avoid clashes)
+                        df = df.add_prefix(f"{sheet}_")
+                        ordered_dfs.append(df.reset_index(drop=True))
+
+                if ordered_dfs:
+                    single_df = pd.concat(ordered_dfs, axis=1)
+                    st.dataframe(single_df, use_container_width=True)
+
+                    excel_buffer = io.BytesIO()
+                    with pd.ExcelWriter(excel_buffer, engine="openpyxl") as writer:
+                        single_df.to_excel(writer, sheet_name="All Data", index=False)
+
+                    excel_buffer.seek(0)
+                    st.download_button(
+                        label="⬇️ Download Combined Excel Report (Single Sheet)",
+                        data=excel_buffer.getvalue(),
+                        file_name="combined_nirf_data_single.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    )
+        else:
+            st.warning("No data could be extracted from the uploaded PDFs.")
